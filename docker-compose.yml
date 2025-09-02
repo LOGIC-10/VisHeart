@@ -1,0 +1,207 @@
+version: "3.9"
+
+name: ${COMPOSE_PROJECT_NAME}
+
+networks:
+  traefik-public:
+    driver: bridge
+  internal:
+    driver: bridge
+
+volumes:
+  auth_db_data:
+  users_db_data:
+  media_db_data:
+  community_db_data:
+
+services:
+  traefik:
+    image: traefik:v2.11
+    command:
+      - --api.dashboard=true
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+    ports:
+      - "80:80"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
+    networks:
+      - traefik-public
+
+  frontend:
+    build: ./frontend
+    env_file: .env
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.frontend.rule=PathPrefix(`/`)
+      - traefik.http.routers.frontend.entrypoints=web
+      - traefik.http.routers.frontend.priority=1
+      - traefik.http.services.frontend.loadbalancer.server.port=3000
+    depends_on: []
+    networks:
+      - traefik-public
+      - internal
+
+  nats:
+    image: nats:2.10-alpine
+    command: -js
+    networks:
+      - internal
+
+  auth-api:
+    build: ./services/auth-api
+    env_file: .env
+    environment:
+      - PORT=${AUTH_SERVICE_PORT}
+      - JWT_SECRET=${JWT_SECRET}
+      - NATS_URL=${NATS_URL}
+    depends_on:
+      - auth-db
+      - nats
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.auth.rule=PathPrefix(`/api/auth`)
+      - traefik.http.routers.auth.entrypoints=web
+      - traefik.http.routers.auth.priority=10
+      - traefik.http.middlewares.auth-strip.stripprefix.prefixes=/api/auth
+      - traefik.http.routers.auth.middlewares=auth-strip,cors@file
+      - traefik.http.services.auth.loadbalancer.server.port=${AUTH_SERVICE_PORT}
+    networks:
+      - traefik-public
+      - internal
+
+  auth-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${AUTH_DB_USER}
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD}
+      POSTGRES_DB: ${AUTH_DB_NAME}
+    volumes:
+      - auth_db_data:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  users-api:
+    build: ./services/users-api
+    env_file: .env
+    environment:
+      - PORT=${USERS_SERVICE_PORT}
+      - JWT_SECRET=${JWT_SECRET}
+      - NATS_URL=${NATS_URL}
+    depends_on:
+      - users-db
+      - nats
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.users.rule=PathPrefix(`/api/users`)
+      - traefik.http.routers.users.entrypoints=web
+      - traefik.http.routers.users.priority=10
+      - traefik.http.middlewares.users-strip.stripprefix.prefixes=/api/users
+      - traefik.http.routers.users.middlewares=users-strip,cors@file
+      - traefik.http.services.users.loadbalancer.server.port=${USERS_SERVICE_PORT}
+    networks:
+      - traefik-public
+      - internal
+
+  users-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${USERS_DB_USER}
+      POSTGRES_PASSWORD: ${USERS_DB_PASSWORD}
+      POSTGRES_DB: ${USERS_DB_NAME}
+    volumes:
+      - users_db_data:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  media-api:
+    build: ./services/media-api
+    env_file: .env
+    environment:
+      - PORT=${MEDIA_SERVICE_PORT}
+      - JWT_SECRET=${JWT_SECRET}
+      - NATS_URL=${NATS_URL}
+      - ENCRYPTION_MASTER_KEY_BASE64=${ENCRYPTION_MASTER_KEY_BASE64}
+    depends_on:
+      - media-db
+      - nats
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.media.rule=PathPrefix(`/api/media`)
+      - traefik.http.routers.media.entrypoints=web
+      - traefik.http.routers.media.priority=10
+      - traefik.http.middlewares.media-strip.stripprefix.prefixes=/api/media
+      - traefik.http.routers.media.middlewares=media-strip,cors@file
+      - traefik.http.services.media.loadbalancer.server.port=${MEDIA_SERVICE_PORT}
+    networks:
+      - traefik-public
+      - internal
+
+  media-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${MEDIA_DB_USER}
+      POSTGRES_PASSWORD: ${MEDIA_DB_PASSWORD}
+      POSTGRES_DB: ${MEDIA_DB_NAME}
+    volumes:
+      - media_db_data:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  community-api:
+    build: ./services/community-api
+    env_file: .env
+    environment:
+      - PORT=${COMMUNITY_SERVICE_PORT}
+      - JWT_SECRET=${JWT_SECRET}
+      - NATS_URL=${NATS_URL}
+    depends_on:
+      - community-db
+      - nats
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.community.rule=PathPrefix(`/api/community`)
+      - traefik.http.routers.community.entrypoints=web
+      - traefik.http.routers.community.priority=10
+      - traefik.http.middlewares.community-strip.stripprefix.prefixes=/api/community
+      - traefik.http.routers.community.middlewares=community-strip,cors@file
+      - traefik.http.services.community.loadbalancer.server.port=${COMMUNITY_SERVICE_PORT}
+    networks:
+      - traefik-public
+      - internal
+
+  community-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${COMMUNITY_DB_USER}
+      POSTGRES_PASSWORD: ${COMMUNITY_DB_PASSWORD}
+      POSTGRES_DB: ${COMMUNITY_DB_NAME}
+    volumes:
+      - community_db_data:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  analysis-api:
+    build: ./services/analysis-api
+    env_file: .env
+    environment:
+      - PORT=${ANALYSIS_SERVICE_PORT}
+    depends_on:
+      - nats
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.analysis.rule=PathPrefix(`/api/analysis`)
+      - traefik.http.routers.analysis.entrypoints=web
+      - traefik.http.routers.analysis.priority=10
+      - traefik.http.middlewares.analysis-strip.stripprefix.prefixes=/api/analysis
+      - traefik.http.routers.analysis.middlewares=analysis-strip,cors@file
+      - traefik.http.services.analysis.loadbalancer.server.port=${ANALYSIS_SERVICE_PORT}
+    networks:
+      - traefik-public
+      - internal
+
