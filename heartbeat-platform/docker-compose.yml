@@ -1,0 +1,168 @@
+version: '3.8'
+
+services:
+  # 数据库服务
+  postgres:
+    image: postgres:15-alpine
+    container_name: heartbeat-postgres
+    environment:
+      POSTGRES_USER: heartbeat
+      POSTGRES_PASSWORD: heartbeat123
+      POSTGRES_DB: heartbeat_db
+    volumes:
+      - ./docker/volumes/postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - heartbeat-network
+
+  mongodb:
+    image: mongo:6.0
+    container_name: heartbeat-mongodb
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: heartbeat
+      MONGO_INITDB_ROOT_PASSWORD: heartbeat123
+      MONGO_INITDB_DATABASE: heartbeat_community
+    volumes:
+      - ./docker/volumes/mongodb:/data/db
+    ports:
+      - "27017:27017"
+    networks:
+      - heartbeat-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: heartbeat-redis
+    command: redis-server --requirepass heartbeat123
+    volumes:
+      - ./docker/volumes/redis:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - heartbeat-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: heartbeat-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: heartbeat
+      MINIO_ROOT_PASSWORD: heartbeat123
+    volumes:
+      - ./docker/volumes/minio:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    networks:
+      - heartbeat-network
+
+  # API网关
+  api-gateway:
+    build: ./services/api-gateway
+    container_name: heartbeat-api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      NODE_ENV: development
+      PORT: 8080
+      AUTH_SERVICE_URL: http://auth-service:3001
+      ANALYSIS_SERVICE_URL: http://heartbeat-analysis:8001
+      COMMUNITY_SERVICE_URL: http://community-service:3003
+      FILE_SERVICE_URL: http://file-storage:3004
+    depends_on:
+      - auth-service
+      - heartbeat-analysis
+      - community-service
+      - file-storage
+    networks:
+      - heartbeat-network
+
+  # 认证服务
+  auth-service:
+    build: ./services/auth-service
+    container_name: heartbeat-auth-service
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgresql://heartbeat:heartbeat123@postgres:5432/heartbeat_db
+      JWT_SECRET: heartbeat_jwt_secret_2024
+      REDIS_URL: redis://:heartbeat123@redis:6379
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - heartbeat-network
+
+  # 心音分析服务
+  heartbeat-analysis:
+    build: ./services/heartbeat-analysis
+    container_name: heartbeat-analysis-service
+    ports:
+      - "8001:8001"
+    environment:
+      PYTHONUNBUFFERED: 1
+      DATABASE_URL: postgresql://heartbeat:heartbeat123@postgres:5432/heartbeat_db
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: heartbeat
+      MINIO_SECRET_KEY: heartbeat123
+    depends_on:
+      - postgres
+      - minio
+    networks:
+      - heartbeat-network
+
+  # 社区服务
+  community-service:
+    build: ./services/community-service
+    container_name: heartbeat-community-service
+    ports:
+      - "3003:3003"
+    environment:
+      NODE_ENV: development
+      PORT: 3003
+      MONGODB_URL: mongodb://heartbeat:heartbeat123@mongodb:27017/heartbeat_community?authSource=admin
+      REDIS_URL: redis://:heartbeat123@redis:6379
+    depends_on:
+      - mongodb
+      - redis
+    networks:
+      - heartbeat-network
+
+  # 文件存储服务
+  file-storage:
+    build: ./services/file-storage
+    container_name: heartbeat-file-storage
+    ports:
+      - "3004:3004"
+    environment:
+      NODE_ENV: development
+      PORT: 3004
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_ACCESS_KEY: heartbeat
+      MINIO_SECRET_KEY: heartbeat123
+      DATABASE_URL: postgresql://heartbeat:heartbeat123@postgres:5432/heartbeat_db
+    depends_on:
+      - postgres
+      - minio
+    networks:
+      - heartbeat-network
+
+  # 前端应用
+  frontend:
+    build: ./frontend
+    container_name: heartbeat-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      REACT_APP_API_URL: http://localhost:8080/api
+    depends_on:
+      - api-gateway
+    networks:
+      - heartbeat-network
+
+networks:
+  heartbeat-network:
+    driver: bridge
