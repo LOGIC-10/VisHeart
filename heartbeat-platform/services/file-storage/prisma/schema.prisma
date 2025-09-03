@@ -1,0 +1,28 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model FileRecord {
+  id            String   @id @default(uuid())
+  userId        String
+  originalName  String
+  fileName      String
+  mimeType      String
+  size          BigInt
+  bucket        String
+  objectName    String   @unique
+  isEncrypted   Boolean  @default(true)
+  isPublic      Boolean  @default(false)
+  metadata      Json?
+  checksum      String
+  uploadedAt    DateTime @default(now())
+  lastAccessed  DateTime @default(now())
+  
+  @@index([userId])
+  @@index([uploadedAt])
+}
